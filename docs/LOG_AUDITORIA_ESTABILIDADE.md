@@ -149,7 +149,19 @@ A PR #337 foi ampliada sem abrir uma PR paralela, após conferir que ela continu
 - Este ponto não foi alterado nesta PR para manter o escopo restrito; requer correção e teste próprios antes de considerar a restauração validada.
 
 ### Validação pendente
-- Aguardar CI completa para o head desta PR (`testDebugUnitTest` e `assembleDebug`).
+- CI do commit de código `6db3486008258d86935d91df7b7b267f4522e5fe` concluída com sucesso em 29/11/2026: `testDebugUnitTest`, `assembleDebug` e upload do APK passaram nos workflows Android CI #1086 e Android build #2772. Os dois jobs e todas as etapas reportaram `success`.
 - Teste manual em dois aparelhos: encerrar o host durante uma mutação/checkpoint e confirmar que a interface não congela e que a sessão recuperável mantém o último snapshot confirmado.
 - Repetir o cenário original: abrir apenas uma ficha, alternar para outro app e retornar; correlacionar os eventos de lifecycle, quadros e ANR, sem atribuir causa antes de obter evidência.
 - Nenhuma causa nova foi confirmada para o congelamento original.
+
+
+## 2026-11-29 — Revalidação da PR #401
+
+- Estado consultado antes de qualquer ação: `main` permanece em `6fda02a4bd8599fa9b8eabef541720fd79cc6b6f`; não há commits novos na branch principal desde 18/11/2026.
+- PRs abertas: #401 (encerramento do host fora da main) e #400 (glossário de criatura, sem relação com estabilidade). Nenhuma PR duplicada foi criada.
+- A PR #401 continua aberta, sem conflitos reportados e sem comentários ou threads de revisão registrados.
+- Revalidação do head de código `6db3486008258d86935d91df7b7b267f4522e5fe`: Android CI #1086 e Android build #2772 concluíram com `success`. O job de CI executou Build and test, montagem do APK e upload; o job de build executou testes unitários, compilação Android, upload de schemas Room e APK.
+- Revisão complementar de `SessionServer.stopAndCreateSnapshotOnIo()`, `SessionViewModel.onCleared()`, `SessionClient.disconnect()` e do teste `SessionServerShutdownTest`: a captura final passa a aguardar o lock em I/O; o disconnect do cliente agenda o envio/fechamento em sua coroutine; o teste verifica suspensão do chamador e preservação da última mutação confirmada.
+- Não foi identificado, nesta revisão limitada a esse diff, um motivo adicional para bloquear a integração. A CI verde não substitui o teste manual.
+- Permanecem pendentes: teste real de encerramento do host durante checkpoint, teste de recuperação da sessão e repetição do cenário original de abrir uma ficha, alternar de aplicativo e retornar. A causa desse congelamento continua sem confirmação.
+- O achado de restauração de `selected_character_id` continua separado e não foi alterado nesta PR.
