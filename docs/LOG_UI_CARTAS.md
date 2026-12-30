@@ -84,3 +84,26 @@ Melhoria do componente compartilhado nas cartas do Bestiário, seleção de cria
 - Nenhum dado, regra, cálculo, persistência ou comportamento de seleção/virada da carta foi alterado.
 - CI Android, testes unitários e geração do APK debug obrigatórios antes do merge.
 - Conferência visual manual continua recomendada em telas estreitas e em cartas com ataques especiais longos.
+
+
+## 2026-12-30 — Pilha de cartas com comportamento de card game
+
+### Alterações
+- A carta da frente agora acompanha o arrasto horizontal com deslocamento, inclinação e sombra crescentes, em vez de trocar de carta apenas ao soltar o dedo.
+- As cartas seguintes formam um leque atrás da ativa, com escala, rotação e transparência próprias; a próxima cresce e se endireita conforme o arrasto avança.
+- Soltar além do limite ou com velocidade de arremesso faz a carta sair voando e revela a seguinte; soltar antes faz a carta voltar com animação elástica.
+- Ao abrir a pilha ou trocar busca/filtro, as cartas entram com animação de distribuição em cascata.
+- Botões Anterior/Próxima executam a mesma animação de voo, sem depender do gesto.
+- Tocar na carta vira frente/verso com rotação 3D (`rotationY`), leve redução de escala no meio da virada e brilho atravessando a superfície.
+- A moldura e o selo COMBATE/VERSO usam cor de raridade derivada do ND, em seis faixas.
+- O botão de seleção também aparece na frente da carta; ao escolher, a carta cresce com borda dourada, brilho e vibração curta antes de confirmar a seleção.
+- Vibração curta ao trocar de carta, virar e escolher.
+
+### Escopo
+- Componente compartilhado: Bestiário, seleção de invocações, familiares/companheiros e cartas da sessão recebem o mesmo comportamento.
+- Nenhum dado, regra, cálculo ou persistência foi alterado; busca, filtros, verso, rolagem do verso e ficha completa por pressão prolongada foram preservados.
+- Decisão de arrasto e faixas de raridade extraídas para funções puras cobertas por `CreatureCardAnimationTest`.
+
+### Validação
+- CI Android, testes unitários e geração do APK debug obrigatórios antes do merge.
+- Conferência visual em aparelho continua necessária para calibrar limites de arrasto/velocidade, altura da pilha com os botões novos e legibilidade em telas estreitas.
