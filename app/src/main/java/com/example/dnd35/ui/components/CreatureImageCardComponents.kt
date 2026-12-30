@@ -277,20 +277,21 @@ fun <T> CreatureCardStack(
                 .fillMaxWidth()
                 .height(710.dp)
                 .pointerInput(identity, safeIndex, isSettling) {
-                    if (isSettling || items.size == 1) return@pointerInput
-                    val flyDistancePx = size.width + 160f
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { change, amount ->
-                            dragOffsetPx += amount
-                            change.consume()
-                        },
-                        onDragEnd = { velocity ->
-                            settle(creatureCardDragDecision(dragOffsetPx, velocity), flyDistancePx)
-                        },
-                        onDragCancel = {
-                            settle(CreatureCardDragDecision.RETURN, flyDistancePx)
-                        }
-                    )
+                    if (!isSettling && items.size > 1) {
+                        val flyDistancePx = size.width + 160f
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { change, amount ->
+                                dragOffsetPx += amount
+                                change.consume()
+                            },
+                            onDragEnd = { velocity ->
+                                settle(creatureCardDragDecision(dragOffsetPx, velocity), flyDistancePx)
+                            },
+                            onDragCancel = {
+                                settle(CreatureCardDragDecision.RETURN, flyDistancePx)
+                            }
+                        )
+                    }
                 },
             contentAlignment = Alignment.TopStart
         ) {
@@ -436,8 +437,8 @@ fun CreatureImageTradingCard(
             ),
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(
-            width = if (choosing) 4.dp else 3.dp,
-            color = if (choosing) Color(0xFFF59E0B) else rarityColor
+            if (choosing) 4.dp else 3.dp,
+            if (choosing) Color(0xFFF59E0B) else rarityColor
         ),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
@@ -495,7 +496,7 @@ fun CreatureImageTradingCard(
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (onSelect != null) Button(
-                    onClick = ::choose,
+                    onClick = { choose() },
                     enabled = !choosing,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -533,7 +534,7 @@ fun CreatureImageTradingCard(
                     if (!footer.isNullOrBlank()) CreatureBackField("Observação", footer)
                 }
                 if (onSelect != null) Button(
-                    onClick = ::choose,
+                    onClick = { choose() },
                     enabled = !choosing,
                     modifier = Modifier.fillMaxWidth()
                 ) {
