@@ -1,18 +1,21 @@
 package com.example.dnd35.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -20,14 +23,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pets
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -37,29 +41,48 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
-import com.example.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.example.R
 import com.example.dnd35.model.CreatureDefinition
 import com.example.dnd35.ui.dialogs.RulesGlossaryDialog
 import com.example.dnd35.ui.dialogs.RulesGlossaryType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.text.Normalizer
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun CreatureImage(
@@ -138,9 +161,52 @@ private fun normalizeCreatureImageKey(value: String): String =
         .lowercase()
         .filter { it.isLetterOrDigit() }
 
+/** Direção decidida ao soltar a carta da frente da pilha. */
+internal enum class CreatureCardDragDecision { NEXT, PREVIOUS, RETURN }
+
 /**
- * Apresenta uma pilha navegável de cartas. A carta da frente pode ser arrastada
- * horizontalmente para revelar a próxima, sem perder o estado de busca/filtro da lista.
+ * Decide se o arrasto troca de carta. Arrastar para a esquerda avança e para a
+ * direita volta; um arremesso rápido também troca, mesmo com pouco deslocamento.
+ */
+internal fun creatureCardDragDecision(
+    offsetPx: Float,
+    velocityPxPerSecond: Float,
+    thresholdPx: Float = 110f,
+    velocityThresholdPxPerSecond: Float = 900f
+): CreatureCardDragDecision = when {
+    offsetPx <= -thresholdPx || velocityPxPerSecond <= -velocityThresholdPxPerSecond ->
+        CreatureCardDragDecision.NEXT
+    offsetPx >= thresholdPx || velocityPxPerSecond >= velocityThresholdPxPerSecond ->
+        CreatureCardDragDecision.PREVIOUS
+    else -> CreatureCardDragDecision.RETURN
+}
+
+/** Faixa visual de raridade derivada do ND, de 0 (comum) a 5 (lendário). */
+internal fun creatureCardRarityTier(challengeRatingValue: Double): Int = when {
+    challengeRatingValue <= 1.0 -> 0
+    challengeRatingValue <= 4.0 -> 1
+    challengeRatingValue <= 8.0 -> 2
+    challengeRatingValue <= 12.0 -> 3
+    challengeRatingValue <= 16.0 -> 4
+    else -> 5
+}
+
+private fun creatureCardRarityColor(challengeRatingValue: Double): Color =
+    when (creatureCardRarityTier(challengeRatingValue)) {
+        0 -> Color(0xFF65A30D)
+        1 -> Color(0xFF0284C7)
+        2 -> Color(0xFF9333EA)
+        3 -> Color(0xFFEA580C)
+        4 -> Color(0xFFE11D48)
+        else -> Color(0xFFD97706)
+    }
+
+/**
+ * Apresenta uma pilha navegável de cartas com comportamento de card game: a carta
+ * da frente acompanha o dedo com inclinação, as seguintes formam um leque atrás
+ * dela e crescem conforme o arrasto avança, e ao soltar a carta sai voando ou
+ * volta com um elástico. Os botões Anterior/Próxima oferecem o mesmo caminho
+ * para quem não usa o gesto.
  */
 @Composable
 fun <T> CreatureCardStack(
@@ -157,51 +223,152 @@ fun <T> CreatureCardStack(
     val visible = (0 until visibleCount).map { offset ->
         items[(safeIndex + offset) % items.size]
     }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var dragOffsetPx by remember(identity) { mutableFloatStateOf(0f) }
+    var isSettling by remember(identity) { mutableStateOf(false) }
+    val dealProgress = remember(identity) { Animatable(0f) }
+
+    // As cartas são "distribuídas" ao abrir a pilha ou trocar busca/filtro.
+    LaunchedEffect(identity) {
+        dealProgress.snapTo(0f)
+        dealProgress.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
+    }
+
+    fun settle(decision: CreatureCardDragDecision, flyDistancePx: Float) {
+        if (isSettling) return
+        isSettling = true
+        scope.launch {
+            when (decision) {
+                CreatureCardDragDecision.RETURN -> {
+                    Animatable(dragOffsetPx).animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) { dragOffsetPx = value }
+                }
+                CreatureCardDragDecision.NEXT, CreatureCardDragDecision.PREVIOUS -> {
+                    val direction = if (decision == CreatureCardDragDecision.NEXT) -1f else 1f
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    Animatable(dragOffsetPx).animateTo(
+                        targetValue = direction * flyDistancePx,
+                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                    ) { dragOffsetPx = value }
+                    activeIndex = if (decision == CreatureCardDragDecision.NEXT) {
+                        (safeIndex + 1) % items.size
+                    } else {
+                        (safeIndex - 1 + items.size) % items.size
+                    }
+                    dragOffsetPx = 0f
+                }
+            }
+            isSettling = false
+        }
+    }
+
+    val dragProgress = (abs(dragOffsetPx) / 240f).coerceIn(0f, 1f)
 
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(710.dp)
-                .pointerInput(identity, safeIndex) {
-                    var dragDistance = 0f
+                .pointerInput(identity, safeIndex, isSettling) {
+                    if (isSettling || items.size == 1) return@pointerInput
+                    val flyDistancePx = size.width + 160f
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { change, amount ->
-                            dragDistance += amount
+                            dragOffsetPx += amount
                             change.consume()
                         },
-                        onDragEnd = {
-                            if (dragDistance < -48f) activeIndex = (safeIndex + 1) % items.size
-                            else if (dragDistance > 48f) activeIndex = (safeIndex - 1 + items.size) % items.size
-                            dragDistance = 0f
+                        onDragEnd = { velocity ->
+                            settle(creatureCardDragDecision(dragOffsetPx, velocity), flyDistancePx)
                         },
-                        onDragCancel = { dragDistance = 0f }
+                        onDragCancel = {
+                            settle(CreatureCardDragDecision.RETURN, flyDistancePx)
+                        }
                     )
                 },
             contentAlignment = Alignment.TopStart
         ) {
-            // As cartas seguintes ficam atrás; a carta ativa é desenhada por último.
+            // As cartas seguintes formam um leque; a ativa é desenhada por último.
             visible.drop(1).forEachIndexed { index, item ->
+                val depth = index + 1
+                val promotion = if (depth == 1) dragProgress else 0f
                 Box(
                     modifier = Modifier
-                        .offset(x = ((index + 1) * 18).dp, y = 5.dp)
+                        .offset {
+                            IntOffset(
+                                x = ((depth * 14 - promotion * 14) * density.density).roundToInt(),
+                                y = ((depth * 7 - promotion * 7 +
+                                    (1f - dealProgress.value) * (26 + depth * 16)) * density.density)
+                                    .roundToInt()
+                            )
+                        }
                         .fillMaxWidth()
                         .height(690.dp)
+                        .graphicsLayer {
+                            rotationZ = depth * 2.4f - promotion * 2.4f
+                            val cardScale = 1f - depth * 0.035f + promotion * 0.035f
+                            scaleX = cardScale
+                            scaleY = cardScale
+                            alpha = (1f - depth * 0.14f + promotion * 0.14f) *
+                                (0.35f + 0.65f * dealProgress.value)
+                        }
                         .zIndex(index.toFloat())
                 ) { card(item) }
             }
             Box(
                 modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            x = dragOffsetPx.roundToInt(),
+                            y = (-abs(dragOffsetPx) * 0.045f +
+                                (1f - dealProgress.value) * 42f * density.density).roundToInt()
+                        )
+                    }
                     .fillMaxWidth()
                     .height(690.dp)
+                    .graphicsLayer {
+                        rotationZ = (dragOffsetPx / 18f).coerceIn(-14f, 14f) -
+                            (1f - dealProgress.value) * 4f
+                        val cardScale = 1f + dragProgress * 0.02f
+                        scaleX = cardScale
+                        scaleY = cardScale
+                        alpha = 0.35f + 0.65f * dealProgress.value
+                        shadowElevation = 18f + dragProgress * 26f
+                    }
                     .zIndex(10f)
             ) { card(visible.first()) }
         }
-        Text(
-            "${safeIndex + 1} / ${items.size} • arraste a carta para revelar a próxima",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(
+                onClick = {
+                    val flyDistancePx = with(density) { 420.dp.toPx() }
+                    settle(CreatureCardDragDecision.PREVIOUS, flyDistancePx)
+                },
+                enabled = items.size > 1 && !isSettling
+            ) { Text("Anterior") }
+            Text(
+                "${safeIndex + 1} / ${items.size} • arraste a carta",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(
+                onClick = {
+                    val flyDistancePx = with(density) { 420.dp.toPx() }
+                    settle(CreatureCardDragDecision.NEXT, flyDistancePx)
+                },
+                enabled = items.size > 1 && !isSettling
+            ) { Text("Próxima") }
+        }
     }
 }
 
@@ -219,16 +386,62 @@ fun CreatureImageTradingCard(
 ) {
     var showBack by remember(creature.id) { mutableStateOf(false) }
     var showDetails by remember(creature.id) { mutableStateOf(false) }
+    var choosing by remember(creature.id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val rarityColor = creatureCardRarityColor(creature.challengeRatingValue)
+    val flipRotation by animateFloatAsState(
+        targetValue = if (showBack) 180f else 0f,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "creatureCardFlip"
+    )
+    val chooseScale by animateFloatAsState(
+        targetValue = if (choosing) 1.035f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "creatureCardChoose"
+    )
+    fun choose() {
+        val select = onSelect ?: return
+        if (choosing) return
+        choosing = true
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch {
+            delay(240)
+            select()
+            choosing = false
+        }
+    }
 
     Card(
-        modifier = modifier.fillMaxWidth().height(690.dp).combinedClickable(
-            onClick = { showBack = !showBack },
-            onLongClick = { showDetails = true }
-        ),
+        modifier = modifier.fillMaxWidth().height(690.dp)
+            .graphicsLayer {
+                rotationY = if (flipRotation <= 90f) flipRotation else flipRotation - 180f
+                cameraDistance = 18f * density
+                val flipDip = 1f - 0.035f * sin(PI * flipRotation / 180.0).toFloat()
+                scaleX = chooseScale * flipDip
+                scaleY = chooseScale
+                shadowElevation = if (choosing) 42f else 14f
+            }
+            .combinedClickable(
+                onClick = {
+                    if (!choosing) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showBack = !showBack
+                    }
+                },
+                onLongClick = { showDetails = true }
+            ),
         shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(2.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            width = if (choosing) 4.dp else 3.dp,
+            color = if (choosing) Color(0xFFF59E0B) else rarityColor
+        ),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
+      Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -237,16 +450,17 @@ fun CreatureImageTradingCard(
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("ND ${creature.challengeRating} • ${creature.size}",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelSmall, color = rarityColor,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                Surface(shape = RoundedCornerShape(8.dp), color = rarityColor) {
                     Text(if (showBack) "VERSO" else "COMBATE",
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                        color = Color.White)
                 }
             }
-            if (!showBack) {
+            if (flipRotation <= 90f) {
                 CreatureImage(creature = creature,
                     modifier = Modifier.fillMaxWidth().height(300.dp),
                     contentScale = ContentScale.Crop, maxDimensionPx = 1000)
@@ -280,6 +494,13 @@ fun CreatureImageTradingCard(
                 Text("Toque para ver o verso • pressione e segure para a ficha completa",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (onSelect != null) Button(
+                    onClick = ::choose,
+                    enabled = !choosing,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (choosing) "Escolhido!" else selectLabel)
+                }
             } else {
                 Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -311,13 +532,33 @@ fun CreatureImageTradingCard(
                     CreatureBackField("Resumo adicional", stats)
                     if (!footer.isNullOrBlank()) CreatureBackField("Observação", footer)
                 }
-                if (onSelect != null) Button(onClick = onSelect, modifier = Modifier.fillMaxWidth()) {
-                    Text(selectLabel)
+                if (onSelect != null) Button(
+                    onClick = ::choose,
+                    enabled = !choosing,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (choosing) "Escolhido!" else selectLabel)
                 }
                 Text("Toque para voltar à frente • pressione e segure para a ficha completa",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        val shineAlpha = 0.16f * sin(PI * flipRotation / 180.0).toFloat() +
+            if (choosing) 0.10f else 0f
+        if (shineAlpha > 0.01f) {
+            Box(
+                modifier = Modifier.matchParentSize().background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = shineAlpha),
+                            Color.Transparent
+                        )
+                    )
+                )
+            )
+        }
+      }
     }
     if (showDetails) CreatureDetailsOverlay(creature, onDismiss = { showDetails = false })
 }
